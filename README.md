@@ -40,7 +40,7 @@ flowchart TD
 ### Step 1: Clone, Install & Link Globally
 ```bash
 git clone https://github.com/KDeekshita/EnvFix.git
-cd env-debugger
+cd EnvFix
 npm install
 npm run build
 npm link
