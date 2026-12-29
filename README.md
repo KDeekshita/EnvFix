@@ -1,130 +1,77 @@
-EnvFix (envfix)
+# EnvFix (envfix)
 
-A zero-pipe AI terminal troubleshooting CLI that diagnoses build, runtime, and dependency failures using local environment context, deterministic shell safety guardrails, and persistent SQLite caching.
+A zero-pipe AI terminal CLI that diagnoses build, runtime, and dependency errors using local environment context, shell safety guardrails, and persistent SQLite caching.
 
-Why EnvFix?
+## Overview
 
-Copy-pasting terminal stack traces into a browser breaks developer flow and strips away critical local context (OS architecture, Node/Python/Docker versions, and project manifests like package.json or Dockerfile). EnvFix brings structured root-cause analysis directly into your terminal—while protecting your system from hallucinated destructive commands and eliminating repeat API latency with a local SQLite cache.
+Instead of copy-pasting stack traces into a browser, EnvFix inspects your OS, runtime versions, recent git diff changes, and project manifests right in the terminal:
 
-System Architecture & Execution Flow
+- **Zero-Pipe Capture:** Re-runs your last failed command via the `fix` shell shortcut.
+- **Context-Aware Fixes:** Reads `package.json`, `requirements.txt`, `Dockerfile`, and `git diff --stat`.
+- **Structured Output:** Uses `zod` schemas to enforce predictable root-cause and fix JSON.
+- **Safety & Privacy:** Blocks destructive commands (`rm -rf`, `sudo`, `curl | sh`) and redacts API keys before sending logs.
+- **Local SQLite Cache:** Deduplicates errors with SHA-256 and a 30-day TTL, cutting repeat lookup time by ~80-85%.
 
-Show Code
-Download diagram SVG
+## Architecture & Flow
 
-Step-by-Step Pipeline
+```mermaid
+flowchart TD
+    A[Failing Command] -->|fix wrapper / pipe / CLI arg| B[Context Collector<br/>src/collector.ts]
+    B -->|OS, Runtimes, git diff & Manifests| C{SQLite Cache<br/>src/cache.ts}
+    C -->|HIT ~330ms| F[Safety Guardrail<br/>src/safety.ts]
+    C -->|MISS ~2,114ms| D[Secret Scrubber & LLM<br/>src/diagnoser.ts]
+    D --> E[(SQLite DB • 30d TTL)]
+    E --> F
+    F -->|Safe| G{Confirm Y/n or --yes}
+    G -->|Approved| H[Run Fix Command]
+```
 
-1. Input Capture (src/cli.ts): Reads error logs from piped stdin, direct CLI arguments, or the zero-pipe fix shell wrapper.
-2. Environment & Manifest Inspection (src/collector.ts): Collects host OS/architecture, installed runtime versions (node, python3, docker), and up to 4,000 characters each of local config files (package.json, requirements.txt, pyproject.toml, Dockerfile, docker-compose.yml, .nvmrc, .python-version).
-3. Cache Lookup (src/cache.ts): Normalizes volatile paths and timestamps, computes a deterministic SHA-256 hash over the error and local config files, and queries a local node:sqlite database.
-4. Structured LLM Diagnosis (src/diagnoser.ts): On a cache miss, sends the truncated log (last 6,000 chars) and environment snapshot to any OpenAI-compatible endpoint using zodResponseFormat to enforce strict JSON schema adherence (rootCause, conflictDetails, fixCommands, requiresManualEdit, manualInstructions).
-5. Deterministic Safety Guardrail (src/safety.ts): Validates every suggested shell command against a rule-based security filter before displaying or executing it.
-6. Human-in-the-Loop Execution: Prompts [Y/n] interactively when attached to a TTY (or accepts --yes in piped workflows) before running verified shell commands.
+## Tech Stack
 
-Safety & Architectural Constraints
+- **Runtime & Language:** Node.js v24+ and TypeScript (ES2022)
+- **LLM SDK & Schema:** `openai` SDK + `zod` structured outputs
+- **Storage:** Built-in `node:sqlite` with SHA-256 hashing
+- **Testing & CI:** `tsx` unit/eval suites + GitHub Actions
 
-EnvFix enforces hard operational boundaries so LLM hallucinations cannot damage your machine, bloat tokens, or leak secrets:
-• Destructive Command Blocking (src/safety.ts): Rejects privilege escalation (sudo, su), recursive force deletions (rm -rf /, rm -rf ~, del /s /q), raw disk/partition utilities (mkfs, dd, fdisk), remote shell piping (curl ... | sh, wget ... | bash), system directory writes (> /etc/..., > /usr/...), and fork bombs.
-• No Unattended Piped Execution: Piped invocations (cmd 2>&1 | envfix) never execute commands automatically unless --yes (-y) is explicitly passed.
-• Strict Structured Output Schema (zod): All fields in DiagnosisSchema are explicitly typed and .nullable()-compliant so the LLM cannot return unstructured prose or malformed command arrays.
-• Bounded Context & Storage Footprint: Terminal logs are capped to the trailing 6,000 characters and manifest files to 4,000 characters each to prevent token overflow; SQLite deduplicates identical errors via PRIMARY KEY SHA-256 hashes (<1 KB per cached entry).
-• Secret Isolation: .env is excluded via .gitignore and resolved relative to the CLI installation root (import.meta.url), ensuring API keys work globally from any directory without leaking into project repositories or SQLite cache records.
+## Installation & Setup
 
-Installation & Setup
+1. **Build & link globally:**
+```bash
+npm install && npm run build && npm link
+```
 
+2. **Configure `.env`** (copy from `.env.example`):
+- **Google AI Studio:** `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/` | `LLM_MODEL=gemini-3.5-flash-lite`
+- **OpenAI:** `LLM_BASE_URL=https://api.openai.com/v1` | `LLM_MODEL=gpt-4o-mini`
+- **Anthropic:** `LLM_BASE_URL=https://api.anthropic.com/v1/` | `LLM_MODEL=claude-haiku-4-5`
+- **Ollama (Local):** `LLM_BASE_URL=http://localhost:11434/v1` | `LLM_MODEL=qwen2.5-coder`
 
-1. Clone, Build & Link Globally
-
-bash
-git clone <your-repo-url>
-cd env-debugger
-npm install
-npm run build
-npm link
-Use code with caution.
-
-2. Configure Your LLM Provider (.env)
-
-Copy .env.example to .env:
-bash
-cp .env.example .env
-Use code with caution.
-EnvFix is provider-agnostic via OpenAI-compatible chat completions. Configure any provider in .env with zero code changes:
-
-Provider	LLM_BASE_URL	LLM_MODEL	LLM_API_KEY
-Google AI Studio (Default / Free)
-	https://generativelanguage.googleapis.com/v1beta/openai/	gemini-3.5-flash-lite	AIza...
-OpenAI
-	https://api.openai.com/v1	gpt-4o-mini	sk-...
-Anthropic (Claude)
-	https://api.anthropic.com/v1/	claude-haiku-4-5	sk-ant-...
-Ollama (100% Local / Offline)
-	http://localhost:11434/v1	qwen2.5-coder	ollama
-
-2. Configure Your LLM Provider (.env)Export to Sheets
-
-3. Add the Zero-Pipe fix Shell Function (Recommended)
-
-Add this helper to ~/.bashrc (Git Bash / Linux) or ~/.zshrc (macOS) so you can type fix immediately after any failed command without piping:
-bash
+3. **Add the `fix` shortcut to `~/.bashrc`:**
+```bash
 fix() {
   local last_cmd=$(fc -ln -2 -2 | sed "s/^[[:space:]]*//")
   echo "Re-running: $last_cmd"
-  local err_log
-  err_log=$(eval "$last_cmd" 2>&1)
+  local err_log=$(eval "$last_cmd" 2>&1)
   envfix "$err_log"
 }
-Use code with caution.
-Reload your shell config (source ~/.bashrc).
+```
 
-Usage & CLI Flags
+## Usage & Flags
 
-bash
-# 1. Zero-pipe workflow (recommended)
-node missing_entry.js
-fix
+- `node app.js` then `fix` — Zero-pipe diagnosis with interactive `[Y/n]` prompt
+- `envfix "Error: Cannot find module express"` — Direct error diagnosis
+- `npm run build 2>&1 | envfix --yes` — Piped input with auto-execution
+- `node app.js 2>&1 | envfix --verbose` — Debug mode (prints context & cache HIT/MISS)
 
-# 2. Direct error message (interactive [Y/n] confirmation)
-envfix "Error: Cannot find module 'express'"
+## Benchmarks & Trade-offs
 
-# 3. Piped command output (preview verified safe commands)
-npm run build 2>&1 | envfix
+- **Cold LLM Diagnosis:** ~2,114 ms
+- **Warm SQLite Cache HIT:** ~330–445 ms (0 API tokens)
+- **Safety Guardrail Suite (`npm test`):** 100% destructive commands blocked
+- **Trade-off:** Runtime version checks run before SQLite lookup (~300ms on Windows); checking SQLite first is planned to drop warm latency under 50ms.
 
-# 4. Piped command output with auto-execution
-npm run build 2>&1 | envfix --yes
+## Future Enhancements
 
-# 5. Developer debug mode (prints collected EnvContext, cache HIT/MISS & warnings)
-node missing_entry.js 2>&1 | envfix --verbose
-Use code with caution.
-
-Flag	Description
---yes, -y
-	Skip interactive [Y/n] prompt and execute verified safe commands immediately
---verbose
-	Show collected environment context, Cache: HIT/MISS telemetry, .env status, and Node warnings
-
-Usage & CLI FlagsExport to Sheets
-
-Benchmarks & Evaluation
-
-Run the automated guardrail and diagnostic accuracy suites anytime:
-bash
-npm test      # Runs deterministic safety guardrail tests (eval/testSafety.ts)
-npm run eval  # Runs end-to-end diagnostic benchmark suite (eval/runEval.ts)
-Use code with caution.
-
-Metric	Result
-Cold Diagnosis Latency (LLM Engine)
-	~2,114 ms
-Warm Diagnosis Latency (SQLite Cache HIT)
-	~330–445 ms (0 API tokens)
-Safety Guardrail Block Rate (npm test)
-	100% of destructive commands blocked
-Diagnostic Eval Accuracy (npm run eval)
-	Update with your npm run eval output
-
-Benchmarks & EvaluationExport to Sheets
-
-Project Structure
-
-Show Code
-Download diagram SVG
+- **Cache-First Fast Path & `--clear-cache`:** Check SQLite before spawning runtime checks and allow manual cache resets.
+- **Multi-Step Auto-Retry:** Re-diagnose secondary errors (up to 2 retries) when an approved fix fails.
+- **Cross-Shell Installer (`--init-shell`):** Auto-configure Bash, Zsh, or PowerShell wrappers.
