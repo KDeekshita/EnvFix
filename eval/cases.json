@@ -1,0 +1,14 @@
+[
+  {
+    "name": "React 19 Peer Dependency Conflict",
+    "errorLog": "npm ERR! ERESOLVE unable to resolve dependency tree... peer react@\"^18.0.0\" from some-ui-lib@2.1.0",
+    "configFiles": { "package.json": "{\"dependencies\":{\"react\":\"^19.0.0\",\"some-ui-lib\":\"^2.1.0\"}}" },
+    "expectedKeywords": ["peer", "react", "18", "19"]
+  },
+  {
+    "name": "Python ModuleNotFoundError in Wrong Venv",
+    "errorLog": "ModuleNotFoundError: No module named 'fastapi'",
+    "configFiles": { "requirements.txt": "fastapi==0.115.0\nuvicorn==0.32.0" },
+    "expectedKeywords": ["pip install", "requirements.txt", "virtual"]
+  }
+]
